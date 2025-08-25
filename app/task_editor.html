@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <title>Edit Task</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+        :root {
+            --line: #e5e7eb;
+            --accent: #93c5fd;
+            --brand: #1b1464;
+            --ink: #111827;
+            --muted: #6b7280;
+        }
+
+        html,
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+            color: var(--ink);
+        }
+
+        .wrap {
+            padding: 14px;
+        }
+
+        .row {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+        }
+
+        label {
+            font-size: .9rem;
+            color: #374151;
+            min-width: 80px;
+        }
+
+        input[type="text"] {
+            width: 100%;
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            padding: 10px 12px;
+        }
+
+        .toolbar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin: 10px 0 6px;
+        }
+
+        .tbtn {
+            border: 1px solid var(--line);
+            background: #fff;
+            border-radius: 8px;
+            padding: 6px 10px;
+            cursor: pointer;
+            font-size: .9rem;
+            color: var(--ink);
+        }
+
+        .tbtn:hover {
+            background: #f5f7fa;
+        }
+
+        .tbtn:active {
+            transform: translateY(1px);
+        }
+
+        .tbtn[aria-pressed="true"] {
+            background: #e8f0fe;
+            border-color: #c7d2fe;
+            color: #0b57d0;
+        }
+
+        #editor {
+            min-height: 280px;
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            padding: 10px;
+        }
+
+        #editor:focus {
+            outline: 2px solid var(--accent);
+            background: #f8fbff;
+        }
+
+        .btns {
+            display: flex;
+            gap: 8px;
+            margin-top: 12px;
+            justify-content: flex-end;
+        }
+
+        .btn {
+            border: 1px solid var(--line);
+            background: #fff;
+            border-radius: 8px;
+            padding: 8px 12px;
+            cursor: pointer;
+        }
+
+        .btn.primary {
+            background: var(--brand);
+            color: #fff;
+            border-color: var(--brand);
+        }
+
+        .muted {
+            color: var(--muted);
+            font-size: .85rem;
+            margin-top: 6px;
+        }
+
+        /* Link modal */
+        .modal-overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(17, 24, 39, .45);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 9999;
+        }
+
+        .modal {
+            width: min(600px, 92vw);
+            background: #fff;
+            border: 1px solid var(--line);
+            border-radius: 10px;
+            padding: 14px;
+        }
+
+        .modal h3 {
+            margin: 0 0 10px;
+            font-size: 1rem;
+        }
+
+        .modal .row {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+            margin: 8px 0;
+        }
+
+        .modal label {
+            min-width: 110px;
+            color: #374151;
+            font-size: .9rem;
+        }
+
+        .modal input[type="text"] {
+            width: 100%;
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            padding: 8px 10px;
+        }
+
+        .modal .btns {
+            display: flex;
+            gap: 8px;
+            justify-content: flex-end;
+            margin-top: 12px;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="wrap">
+        <div class="row">
+            <label for="subject">Subject</label>
+            <input id="subject" type="text" placeholder="Task subject" />
+        </div>
+
+        <div class="toolbar" role="toolbar" aria-label="Formatting">
+            <button class="tbtn" data-cmd="bold" aria-pressed="false"><strong>B</strong></button>
+            <button class="tbtn" data-cmd="italic" aria-pressed="false"><em>I</em></button>
+            <button class="tbtn" data-cmd="underline" aria-pressed="false"><u>U</u></button>
+            <button class="tbtn" data-cmd="insertUnorderedList" aria-pressed="false">• List</button>
+            <button class="tbtn" data-cmd="insertOrderedList" aria-pressed="false">1. List</button>
+            <button class="tbtn" id="mklink">Link</button>
+            <button class="tbtn" id="h3">H3</button>
+            <button class="tbtn" data-cmd="removeFormat">Clear</button>
+        </div>
+
+        <div id="editor" contenteditable="true" spellcheck="true" aria-label="Task details"></div>
+
+        <!-- Link modal -->
+        <div id="linkModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="linkModalTitle">
+            <div class="modal">
+                <h3 id="linkModalTitle">Insert / Edit Link</h3>
+                <div class="row"><label for="lm_text">Display text</label><input id="lm_text" type="text"
+                        placeholder="Visible text for the link" /></div>
+                <div class="row"><label for="lm_url">URL</label><input id="lm_url" type="text"
+                        placeholder="https://example.com" /></div>
+                <div class="row"><label for="lm_title">Title (optional)</label><input id="lm_title" type="text"
+                        placeholder="Tooltip/title attribute" /></div>
+                <div class="btns">
+                    <button id="lm_cancel" class="btn">Cancel</button>
+                    <button id="lm_ok" class="btn primary">Insert</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="btns">
+            <button id="save" class="btn primary">Save</button>
+            <button id="cancel" class="btn">Cancel</button>
+        </div>
+        <div id="status" class="muted">Loading…</div>
+    </div>
+
+    <script src="https://js.zohostatic.com/support/developer_sdk/v1/js/ZohoDeskClientSDK.min.js"></script>
+    <script>
+        (function () {
+            /* ------------------ State / Keys ------------------ */
+            let ticketId = null, task = null;
+
+            const subject = document.getElementById("subject");
+            const editor = document.getElementById("editor");
+            const status = document.getElementById("status");
+            const btnSave = document.getElementById("save");
+            const btnCancel = document.getElementById("cancel");
+
+            const linkModal = document.getElementById("linkModal");
+            const lmText = document.getElementById("lm_text");
+            const lmUrl = document.getElementById("lm_url");
+            const lmTitle = document.getElementById("lm_title");
+            const lmOk = document.getElementById("lm_ok");
+            const lmCancel = document.getElementById("lm_cancel");
+            const mkLinkBtn = document.getElementById("mklink");
+
+            const keyCtx = () => `task_ctx:${ticketId}`;
+            const keyTask = id => `task:${id}`;
+            const keyIndex = () => `task_index:${ticketId}`;
+            const keyVer = () => `task_ver:${ticketId}`;
+
+            const urlRegex = /^https?:\/\/[^\s]+$/i;
+            const sleep = ms => new Promise(r => setTimeout(r, ms));
+            const toast = (msg, ok = true) => ZOHODESK.notify({ content: String(msg || ""), icon: ok ? "success" : "failure" });
+
+            /* ------------------ DB helpers ------------------ */
+            function extractDbValue(resp, key) {
+                const raw = resp?.["database.get"]; if (!raw) return null;
+                const d = raw.data;
+                if (Array.isArray(d)) { const row = d.find(r => r?.key === key) || d[0]; return (row?.value != null) ? row.value : row; }
+                if (d && typeof d === "object") { return (d.value != null) ? d.value : d; }
+                return null;
+            }
+            async function dbGet(key) { try { const res = await ZOHODESK.get("database", { key }); return extractDbValue(res, key); } catch { return null; } }
+            async function dbSet(key, valueObj, qv) { await ZOHODESK.set("database", { key, value: valueObj, queriableValue: String(qv || "") }); }
+
+            async function awaitTicketId(maxMs = 6000) {
+                const t0 = Date.now();
+                while (Date.now() - t0 < maxMs) {
+                    try { const id = await ZOHODESK.get("ticket.id").then(r => r["ticket.id"]); if (id) return String(id); } catch { }
+                    try { const t = await ZOHODESK.get("ticket"); if (t?.ticket?.id) return String(t.ticket.id); } catch { }
+                    await sleep(120);
+                }
+                throw new Error("ticket.id not available");
+            }
+            async function loadContextAndTask(maxMs = 4000) {
+                const t0 = Date.now();
+                while (Date.now() - t0 < maxMs) {
+                    const ctx = await dbGet(keyCtx());
+                    if (ctx?.taskId) {
+                        const rec = await dbGet(keyTask(ctx.taskId));
+                        if (rec) return rec;
+                    }
+                    await sleep(150);
+                }
+                throw new Error("Context or task not available");
+            }
+
+            /* ------------------ Formatting helpers ------------------ */
+            function exec(cmd, val = null) { document.execCommand(cmd, false, val); setActiveStates(); editor.focus(); }
+            function wrapAs(tag) {
+                const sel = window.getSelection(); if (!sel.rangeCount) return;
+                const r = sel.getRangeAt(0); const el = document.createElement(tag);
+                el.appendChild(r.extractContents()); r.insertNode(el); r.selectNodeContents(el); editor.focus();
+            }
+            function setActiveStates() {
+                const map = { bold: "bold", italic: "italic", underline: "underline", insertUnorderedList: "insertUnorderedList", insertOrderedList: "insertOrderedList" };
+                Object.keys(map).forEach(cmd => {
+                    const btn = document.querySelector(`.tbtn[data-cmd="${cmd}"]`); if (!btn) return;
+                    let active = false; try { active = document.queryCommandState(map[cmd]); } catch { }
+                    btn.setAttribute("aria-pressed", active ? "true" : "false");
+                });
+            }
+
+            /* ------------------ Selection save/restore ------------------ */
+            let savedRange = null;
+            function saveSelection() {
+                const sel = window.getSelection();
+                if (sel && sel.rangeCount > 0) {
+                    savedRange = sel.getRangeAt(0).cloneRange();
+                }
+            }
+            function restoreSelection() {
+                if (!savedRange) return false;
+                editor.focus();
+                const sel = window.getSelection();
+                sel.removeAllRanges();
+                sel.addRange(savedRange);
+                return true;
+            }
+
+            /* ------------------ Auto-linking ------------------ */
+            function autoLinkAroundCaret() {
+                const sel = window.getSelection(); if (!sel || sel.rangeCount === 0) return;
+                const r = sel.getRangeAt(0); let n = r.startContainer; if (!n) return;
+                if (n.nodeType !== 3) {
+                    if (n.childNodes && n.childNodes.length) {
+                        n = n.childNodes[Math.min(r.startOffset, n.childNodes.length - 1)];
+                        if (!n || n.nodeType !== 3) return;
+                    } else return;
+                }
+                const text = n.data || ""; const pos = r.startOffset;
+                const s = Math.max(0, text.lastIndexOf(" ", pos - 1) + 1);
+                const eSpace = text.indexOf(" ", pos);
+                const e = (eSpace === -1) ? text.length : eSpace;
+                const word = text.slice(s, e);
+                if (!urlRegex.test(word)) return;
+
+                const before = text.slice(0, s), after = text.slice(e);
+                const a = document.createElement("a"); a.href = word; a.target = "_blank"; a.textContent = word;
+
+                const frag = document.createDocumentFragment();
+                if (before) frag.appendChild(document.createTextNode(before));
+                frag.appendChild(a);
+                if (after) frag.appendChild(document.createTextNode(after));
+                n.parentNode.replaceChild(frag, n);
+
+                const newR = document.createRange(); newR.setStartAfter(a); newR.setEndAfter(a);
+                sel.removeAllRanges(); sel.addRange(newR);
+            }
+            function handlePasteLinkify(e) {
+                if (!e.clipboardData) return;
+                const t = e.clipboardData.getData("text/plain");
+                if (!t || !/^https?:\/\//i.test(t.trim())) return;
+                e.preventDefault();
+                const url = t.trim();
+                const a = document.createElement("a"); a.href = url; a.target = "_blank"; a.textContent = url;
+                const sel = window.getSelection(); if (!sel || sel.rangeCount === 0) return;
+                const r = sel.getRangeAt(0); r.deleteContents(); r.insertNode(a); r.setStartAfter(a); r.setEndAfter(a);
+                sel.removeAllRanges(); sel.addRange(r);
+            }
+
+            /* ------------------ Link modal helpers ------------------ */
+            function openLinkModal(prefill) {
+                lmText.value = prefill?.text || "";
+                lmUrl.value = prefill?.href || "";
+                lmTitle.value = prefill?.title || "";
+                linkModal.style.display = "flex";
+                lmUrl.focus();
+            }
+            function closeLinkModal() { linkModal.style.display = "none"; }
+
+            function getPrefillFromRange(range) {
+                let text = range ? range.toString().trim() : "";
+                let href = "", title = "";
+                if (range) {
+                    let node = range.commonAncestorContainer;
+                    if (node.nodeType === 3) node = node.parentNode;
+                    const a = (node && node.closest) ? node.closest("a") : null;
+                    if (a) {
+                        href = a.getAttribute("href") || "";
+                        title = a.getAttribute("title") || "";
+                        text = a.textContent || text;
+                    }
+                }
+                // If the selection is itself a URL, treat it as href
+                if (!href && urlRegex.test(text)) { href = text; text = ""; }
+                return { text, href, title };
+            }
+
+            // Insert/update link using the *saved* selection so user selections survive opening the modal
+            function insertOrUpdateLink({ text, href, title }) {
+                if (!href) return;
+                if (!restoreSelection()) {
+                    // no saved selection; just insert at caret
+                    const sel = window.getSelection(); if (!sel || sel.rangeCount === 0) return;
+                }
+                const sel = window.getSelection(); const range = sel.getRangeAt(0);
+
+                if (!range.collapsed) {
+                    // Replace selection with a new <a>
+                    const selectedText = range.toString();
+                    const a = document.createElement("a");
+                    a.href = href; a.target = "_blank"; if (title) a.title = title;
+                    a.textContent = (text && text.length > 0) ? text : (selectedText || href);
+                    range.deleteContents();
+                    range.insertNode(a);
+
+                    // caret after the link
+                    const nr = document.createRange(); nr.setStartAfter(a); nr.setEndAfter(a);
+                    sel.removeAllRanges(); sel.addRange(nr);
+                    editor.focus(); setActiveStates(); return;
+                }
+
+                // Collapsed: update existing <a> under caret, else insert new link
+                let node = range.startContainer;
+                if (node.nodeType === 3) node = node.parentNode;
+                const currentAnchor = node && node.closest ? node.closest("a") : null;
+
+                if (currentAnchor) {
+                    currentAnchor.setAttribute("href", href);
+                    currentAnchor.setAttribute("target", "_blank");
+                    if (title) currentAnchor.setAttribute("title", title); else currentAnchor.removeAttribute("title");
+                    if (text && text.length > 0) currentAnchor.textContent = text;
+                    editor.focus(); setActiveStates(); return;
+                }
+
+                // Insert new <a> at caret
+                const a = document.createElement("a");
+                a.href = href; a.target = "_blank"; if (title) a.title = title;
+                a.textContent = (text && text.length > 0) ? text : href;
+                range.insertNode(a);
+
+                const nr = document.createRange(); nr.setStartAfter(a); nr.setEndAfter(a);
+                sel.removeAllRanges(); sel.addRange(nr);
+                editor.focus(); setActiveStates();
+            }
+
+            async function bumpVersion() {
+                const cur = await dbGet(keyVer()); const next = ((cur?.v | 0) + 1);
+                await dbSet(keyVer(), { v: next, t: Date.now() }, ticketId);
+                const idx = await dbGet(keyIndex()); const order = (idx && idx.order) || [];
+                await dbSet(keyIndex(), { v: ((idx?.v | 0) + 1), order }, ticketId);
+            }
+
+            /* ------------------ Boot ------------------ */
+            ZOHODESK.extension.onload().then(async () => {
+                try {
+                    try { ZOHODESK.invoke("RESIZE", { width: "60%", height: "80%" }); } catch { }
+                    ticketId = await awaitTicketId();
+                    task = await loadContextAndTask();
+
+                    subject.value = task.subject || "";
+                    editor.innerHTML = task.detailsHTML || "";
+                    status.textContent = `Editing task • ${task.taskId.slice(-6)} • ticket ${ticketId}`;
+
+                    // Toolbar commands
+                    document.querySelectorAll(".tbtn[data-cmd]").forEach(btn => {
+                        btn.addEventListener("click", () => exec(btn.dataset.cmd));
+                    });
+                    document.getElementById("h3").addEventListener("click", () => wrapAs("h3"));
+
+                    // Keep toolbar button active states in sync
+                    document.addEventListener("selectionchange", () => {
+                        if (document.activeElement === editor) setActiveStates();
+                    });
+
+                    // Capture selection *before* clicking the "Link" button (so it doesn't get lost)
+                    mkLinkBtn.addEventListener("mousedown", (e) => {
+                        e.preventDefault(); // keep focus from leaving editor before we save the selection
+                        saveSelection();
+                        const prefill = getPrefillFromRange(savedRange);
+                        openLinkModal(prefill);
+                    });
+
+                    // Link modal actions
+                    lmOk.addEventListener("click", () => {
+                        insertOrUpdateLink({
+                            text: lmText.value.trim(),
+                            href: lmUrl.value.trim(),
+                            title: lmTitle.value.trim()
+                        });
+                        closeLinkModal();
+                    });
+                    lmCancel.addEventListener("click", closeLinkModal);
+                    [lmText, lmUrl, lmTitle].forEach(inp => {
+                        inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); lmOk.click(); } });
+                    });
+                    linkModal.addEventListener("click", (e) => { if (e.target === linkModal) closeLinkModal(); });
+
+                    // Single vs double click on links inside editor
+                    let clickTimer = null;
+                    editor.addEventListener("click", (e) => {
+                        const a = e.target.closest && e.target.closest("a");
+                        if (!a) return;
+                        e.preventDefault(); // single click should NOT navigate
+                        if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; }
+                        // Schedule single-click behavior: open modal
+                        clickTimer = setTimeout(() => {
+                            // select the anchor text so edits replace it
+                            const r = document.createRange();
+                            r.selectNodeContents(a);
+                            const sel = window.getSelection();
+                            sel.removeAllRanges(); sel.addRange(r);
+                            saveSelection();
+                            openLinkModal({ text: a.textContent || "", href: a.getAttribute("href") || "", title: a.getAttribute("title") || "" });
+                            clickTimer = null;
+                        }, 230);
+                    });
+                    editor.addEventListener("dblclick", (e) => {
+                        const a = e.target.closest && e.target.closest("a");
+                        if (!a) return;
+                        e.preventDefault();
+                        if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; }
+                        // Double click navigates
+                        window.open(a.href, "_blank", "noopener");
+                    });
+
+                    // Save / Cancel
+                    btnSave.addEventListener("click", async () => {
+                        try {
+                            task.subject = subject.value.trim() || task.subject;
+                            task.detailsHTML = editor.innerHTML;
+                            task.updatedAt = new Date().toISOString();
+                            await dbSet(keyTask(task.taskId), task, ticketId);
+                            await bumpVersion();
+                            toast("Task saved");
+                            ZOHODESK.invoke("MODAL_CLOSE");
+                        } catch {
+                            toast("Save failed", false);
+                        }
+                    });
+                    btnCancel.addEventListener("click", () => ZOHODESK.invoke("MODAL_CLOSE"));
+
+                    // Quality of life
+                    subject.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); editor.focus(); } });
+                    // editor.addEventListener("input",()=> setTimeout(autoLinkAroundCaret,0));
+                    // editor.addEventListener("paste", handlePasteLinkify);
+
+                    // --- Auto-link detection (waits for Space/Enter/Tab and links the full URL)
+                    function autoLinkAtCaret() {
+                        const sel = window.getSelection();
+                        if (!sel || !sel.rangeCount) return;
+
+                        const range = sel.getRangeAt(0);
+                        let node = range.startContainer;
+                        let offset = range.startOffset;
+
+                        // Find a usable text node at/just before the caret
+                        if (node.nodeType !== Node.TEXT_NODE) {
+                            // If caret is between nodes, try to grab the immediate text node before it
+                            if (node.childNodes && offset > 0) {
+                                node = node.childNodes[offset - 1];
+                                while (node && node.lastChild) node = node.lastChild;
+                                if (node && node.nodeType === Node.TEXT_NODE) {
+                                    offset = node.data.length;
+                                }
+                            } else if (node.previousSibling) {
+                                node = node.previousSibling;
+                                while (node && node.lastChild) node = node.lastChild;
+                                if (node && node.nodeType === Node.TEXT_NODE) {
+                                    offset = node.data.length;
+                                }
+                            }
+                        }
+                        if (!node || node.nodeType !== Node.TEXT_NODE) return;
+
+                        const data = node.data;
+                        const end = offset;
+
+                        // Find the start of the current token (from the last space)
+                        let start = data.lastIndexOf(" ", end - 1) + 1;
+                        if (start < 0) start = 0;
+
+                        const token = data.slice(start, end).trim();
+                        const urlRe = /^(https?:\/\/[^\s]+)$/i;
+                        if (!urlRe.test(token)) return;
+
+                        // Split the text node to isolate the token
+                        const tokenNode = node.splitText(start);           // [before][token+after]
+                        const afterNode = tokenNode.splitText(token.length); // [token][after]
+
+                        // Create and insert the <a>
+                        const a = document.createElement("a");
+                        a.href = token;
+                        a.textContent = token;
+                        a.target = "_blank";
+
+                        tokenNode.parentNode.replaceChild(a, tokenNode);
+
+                        // Place caret after the link
+                        const afterRange = document.createRange();
+                        afterRange.setStartAfter(a);
+                        afterRange.collapse(true);
+                        sel.removeAllRanges();
+                        sel.addRange(afterRange);
+                    }
+
+                    // Only run when a word is finished
+                    editor.addEventListener("keyup", (e) => {
+                        if (e.key === " " || e.key === "Enter" || e.key === "Tab") {
+                            autoLinkAtCaret();
+                        }
+                    });
+
+                    // Also handle paste (convert after the paste completes and user presses space/enter)
+                    editor.addEventListener("paste", () => {
+                        // Defer so pasted content lands first; user can press space to convert
+                        setTimeout(() => { }, 0);
+                    });
+
+                    setActiveStates();
+                } catch (e) {
+                    status.textContent = "Failed to load task (context missing). Close and retry.";
+                    toast("Editor could not fetch task. Please reopen.", false);
+                }
+            });
+        })();
+    </script>
+</body>
+
+</html>

@@ -1,0 +1,31 @@
+{
+  "locale": [
+    "en"
+  ],
+  "service": "DESK",
+  "storage": true,
+  "whiteListedDomains": [
+    "https://desk.zoho.com",
+    "https://js.zohostatic.com"],
+  "modules": {
+    "widgets": [
+      {
+        "location": "desk.ticket.detail.lefttab",
+        "url": "/app/tasks.html",
+        "name": "Tasks",
+        "logo": "/app/img/icon.png",
+        "icon": "/app/img/icon.png"
+      }
+    ]
+  },
+  "cspDomains": {
+    "connect-src": [
+      "https://desk.zoho.com",
+      "https://js.zohostatic.com"
+    ]
+  },
+  "zohoAuthorisation": {},
+  "connectors": [],
+  "config": [],
+  "moduleSupport": true
+}

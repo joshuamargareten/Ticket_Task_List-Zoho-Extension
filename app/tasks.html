@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Ticket Tasks</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    :root { --brand:#1b1464; --muted:#667085; --line:#e5e7eb; --accent:#93c5fd; }
+    html,body{ margin:0; padding:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif; color:#111827; }
+    .wrap{ padding:10px 12px; }
+    .hdr{ display:flex; align-items:center; gap:8px; margin-bottom:10px; }
+    .hint{ color:#6b7280; font-size:.85rem; margin-left:auto; }
+    .list{ display:flex; flex-direction:column; gap:6px; }
+
+    /* Row layout: [drag] [checkbox] [subject editor] [buttons] */
+    .item{
+      display:grid;
+      grid-template-columns:20px 22px 1fr auto;
+      align-items:center; gap:8px;
+      border:1px solid var(--line); border-radius:8px; padding:8px 10px; background:#fff;
+      position:relative;
+    }
+    .item.completed{ opacity:.55; }
+    .drag-handle{ cursor:grab; opacity:0; transition:opacity .12s ease; color:#9aa0a6; user-select:none; }
+    .item:hover .drag-handle{ opacity:1; }          /* Show handle on hover only */
+    .drag-handle::before{ content:"⋮⋮"; letter-spacing:2px; }
+    .item.dragging{ opacity:.6; }
+    .placeholder{ border:2px dashed var(--accent); border-radius:8px; height:44px; background:#f0f7ff; }
+
+    /* Subject inline editor */
+    .subj{ width:100%; min-width:0; border:0; background:transparent; padding:4px 6px; border-radius:6px; }
+    .subj:focus{ outline:2px solid var(--accent); background:#f8fbff; }
+
+    /* Action buttons (edit/delete) align right; appear on hover */
+    .btn-row{ display:flex; gap:6px; opacity:0; transition:opacity .12s ease; }
+    .item:hover .btn-row{ opacity:1; }
+    .icon-btn{ border:0; background:transparent; padding:4px; border-radius:6px; cursor:pointer; }
+    .icon-btn:hover{ background:#f2f4f7; }
+    .icon{ width:18px; height:18px; display:block; }
+    .icon.danger path{ stroke:#b91c1c; }
+
+    /* Add-new area sits after list; input keeps focus after submit */
+    .add-row{ margin-top:10px; border-top:1px dashed var(--line); padding-top:10px; }
+    .add-input{ width:100%; box-sizing:border-box; border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+    .status{ font-size:.85rem; color:var(--muted); margin-top:8px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hdr">
+      <strong>Tasks</strong>
+      <span id="count" class="hint"></span>
+    </div>
+
+    <div id="list" class="list" aria-live="polite"></div>
+
+    <div class="add-row">
+      <input id="newTask" class="add-input" type="text" placeholder="Type task and press Enter…" />
+      <div id="status" class="status">Loading…</div>
+    </div>
+  </div>
+
+  <script src="https://js.zohostatic.com/support/developer_sdk/v1/js/ZohoDeskClientSDK.min.js"></script>
+  <script>
+  (function(){
+    /* =========================
+       Minimal globals / state
+       ========================= */
+    let ticketId = null;
+    let appInst = null;
+
+    // Shared keys (no agent IDs used)
+    const keyIndex = () => `task_index:${ticketId}`;               // { v, order:[] }
+    const keyTask  = (taskId) => `task:${taskId}`;                 // individual task value
+    const keyCtx   = () => `task_ctx:${ticketId}`;                 // editor context (taskId only)
+    const keyVer   = () => `task_ver:${ticketId}`;                 // version flag for cross-widget refresh
+
+    const items = new Map();          // taskId -> task object
+    let index = { v:1, order:[] };    // persisted order per ticket
+
+    const listEl   = document.getElementById("list");
+    const inputEl  = document.getElementById("newTask");
+    const statusEl = document.getElementById("status");
+    const countEl  = document.getElementById("count");
+
+    // Drag/drop helpers
+    let dragId = null;
+    let placeholder = null;
+    let dropLock = false;
+
+    // Simple version watcher: bump on saves; other instances auto-reload
+    let verLocal = 0;
+    let verTimer = null;
+
+    /* =========================
+       Small helpers
+       ========================= */
+    const sleep = (ms) => new Promise(r=>setTimeout(r, ms));
+    const toast = (msg, ok=true) => ZOHODESK.notify({ content: String(msg||""), icon: ok ? "success" : "failure" });
+
+    async function awaitTicketId(maxMs=6000){
+      const t0 = Date.now();
+      while (Date.now()-t0 < maxMs){
+        try{ const tId = await ZOHODESK.get("ticket.id").then(r=>r["ticket.id"]); if (tId) return String(tId); }catch(e){}
+        try{ const t = await ZOHODESK.get("ticket"); if (t?.ticket?.id) return String(t.ticket.id); }catch(e){}
+        await sleep(150);
+      }
+      throw new Error("ticket.id not available (timeout)");
+    }
+
+    /* =========================
+       DB helpers
+       ========================= */
+    function extractDbValue(resp, key){
+      const raw = resp?.["database.get"];
+      if (!raw) return null;
+      const data = raw.data;
+      if (Array.isArray(data)) {
+        const row = data.find(r => r?.key === key) || data[0];
+        return (row?.value != null) ? row.value : row;
+      }
+      if (data && typeof data === "object") {
+        return (data.value != null) ? data.value : data;
+      }
+      return null;
+    }
+    async function dbGet(key){
+      try{
+        const res = await ZOHODESK.get("database", { key });
+        return extractDbValue(res, key);
+      }catch(e){ return null; }
+    }
+    async function dbSet(key, valueObj, queriableValue){
+      await ZOHODESK.set("database", { key, value: valueObj, queriableValue: String(queriableValue||"") });
+    }
+    async function dbDelete(key){
+      try{ await ZOHODESK.del("database", { key }); } catch(e){}
+    }
+
+    /* =========================
+       Version helpers
+       ========================= */
+    async function bumpVersion(){
+      verLocal += 1;
+      await dbSet(keyVer(), { v: verLocal, t: Date.now() }, ticketId);
+    }
+    async function readVersion(){
+      const v = await dbGet(keyVer());
+      return (v?.v|0);
+    }
+    function startVersionWatcher(){
+      stopVersionWatcher();
+      const tick = async ()=>{
+        if (document.visibilityState !== "visible") return;
+        const remote = await readVersion();
+        if ((remote|0) !== (verLocal|0)){
+          verLocal = remote|0;
+          await loadAll();
+          render();
+          updateCountHint();
+        }
+      };
+      verTimer = setInterval(tick, 10000);
+    }
+    function stopVersionWatcher(){
+      if (verTimer){ clearInterval(verTimer); verTimer = null; }
+    }
+
+    /* =========================
+       Core load/save
+       ========================= */
+    async function ensureIndex(){
+      const existing = await dbGet(keyIndex());
+      if (existing && Array.isArray(existing.order)){
+        index = existing; return;
+      }
+      index = { v:1, order:[] };
+      await dbSet(keyIndex(), index, ticketId);
+    }
+    async function saveIndex(){
+      await dbSet(keyIndex(), index, ticketId);
+      await bumpVersion();
+    }
+
+    async function loadAll(){
+      await ensureIndex();
+      items.clear();
+      for (const id of index.order){
+        const rec = await dbGet(keyTask(id));
+        if (rec && !rec.deleted){ items.set(id, rec); }
+      }
+      // Clean missing
+      const clean = index.order.filter(id => items.has(id));
+      if (clean.length !== index.order.length){ index.order = clean; await saveIndex(); }
+    }
+
+    async function createTask(subject){
+      const now = new Date().toISOString();
+      const taskId = Math.random().toString(36).slice(2) + Date.now().toString(36);
+      const task = { v:1, taskId, ticketId, subject: subject || "", detailsHTML:"", completed:false, order:index.order.length, createdAt:now, updatedAt:now };
+      await dbSet(keyTask(taskId), task, ticketId);
+      index.order.push(taskId);
+      await saveIndex();
+      items.set(taskId, task);
+      await bumpVersion();
+      return task;
+    }
+    async function saveTask(task){
+      task.updatedAt = new Date().toISOString();
+      await dbSet(keyTask(task.taskId), task, ticketId);
+      await bumpVersion();
+    }
+    async function removeTask(taskId){
+      index.order = index.order.filter(id => id !== taskId);
+      await saveIndex();
+      await dbDelete(keyTask(taskId));
+      items.delete(taskId);
+      await bumpVersion();
+    }
+
+    /* =========================
+       Render & UI wiring
+       ========================= */
+    function updateCountHint(){
+      const total = index.order.length;
+      const done  = index.order.reduce((n,id)=>n+(items.get(id)?.completed?1:0),0);
+      countEl.textContent = total ? `${done}/${total} done` : "";
+    }
+
+    function iconEdit(){ return `<svg class="icon" viewBox="0 0 24 24" fill="none"><path d="M12 20h9" stroke="#111827" stroke-width="1.7" stroke-linecap="round"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L8 18l-4 1 1-4L16.5 3.5Z" stroke="#111827" stroke-width="1.7" stroke-linejoin="round" fill="none"/></svg>`; }
+    function iconTrash(){ return `<svg class="icon danger" viewBox="0 0 24 24" fill="none"><path d="M3 6h18" stroke="#b91c1c" stroke-width="1.7" stroke-linecap="round"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" stroke="#b91c1c" stroke-width="1.7"/><path d="M10 11v7M14 11v7" stroke="#b91c1c" stroke-width="1.7" stroke-linecap="round"/><path d="M9 6l1-2h4l1 2" stroke="#b91c1c" stroke-width="1.7" stroke-linecap="round"/></svg>`; }
+
+    function render(){
+      listEl.innerHTML = "";
+      placeholder = null;
+
+      for (const id of index.order){
+        const task = items.get(id);
+        if (!task) continue;
+
+        const row = document.createElement("div");
+        row.className = "item" + (task.completed ? " completed" : "");
+        row.dataset.id = id;
+
+        // Drag handle (hover-only)
+        const handle = document.createElement("div");
+        handle.className = "drag-handle";
+        handle.title = "Drag to reorder";
+        handle.draggable = true;
+        handle.addEventListener("dragstart", onDragStartRow);
+        handle.addEventListener("dragend", onDragEnd);
+
+        // Checkbox
+        const chkWrap = document.createElement("div");
+        const chk = document.createElement("input");
+        chk.type = "checkbox";
+        chk.checked = !!task.completed;
+        chk.title = "Mark complete";
+        chk.addEventListener("change", async ()=>{
+          task.completed = chk.checked;
+          await saveTask(task);
+          row.classList.toggle("completed", task.completed);
+          updateCountHint();
+        });
+        chkWrap.appendChild(chk);
+
+        // Subject inline editor
+        const contentWrap = document.createElement("div");
+        contentWrap.style.minWidth = "0";
+        contentWrap.style.overflow = "hidden";
+        const subj = document.createElement("input");
+        subj.className = "subj";
+        subj.value = task.subject || "";
+        subj.placeholder = "Task subject";
+        subj.addEventListener("change", async ()=>{
+          task.subject = subj.value.trim();
+          await saveTask(task);
+          subj.blur();                         // close input after save
+          toast("Task updated");
+        });
+        contentWrap.appendChild(subj);
+
+        // Action buttons (edit modal + delete)
+        const btns = document.createElement("div");
+        btns.className = "btn-row";
+
+        const editBtn = document.createElement("button");
+        editBtn.className = "icon-btn";
+        editBtn.innerHTML = iconEdit();
+        editBtn.title = "Open rich editor";
+        editBtn.addEventListener("click", ()=> openEditorModal(id));
+
+        const delBtn = document.createElement("button");
+        delBtn.className = "icon-btn";
+        delBtn.innerHTML = iconTrash();
+        delBtn.title = "Delete task";
+        delBtn.addEventListener("click", async ()=>{ await removeTask(id); render(); updateCountHint(); });
+
+        btns.appendChild(editBtn);
+        btns.appendChild(delBtn);
+
+        // Row-level DnD targets
+        row.addEventListener("dragover", onDragOverRow);
+        row.addEventListener("drop", onDropRow);
+
+        row.appendChild(handle);
+        row.appendChild(chkWrap);
+        row.appendChild(contentWrap);
+        row.appendChild(btns);
+        listEl.appendChild(row);
+      }
+
+      attachListDropAtEnd();
+    }
+
+    // Create a single placeholder div on demand
+    function ensurePlaceholder(){
+      if (!placeholder){
+        placeholder = document.createElement("div");
+        placeholder.className = "placeholder";
+      }
+      return placeholder;
+    }
+    // Allow dropping at list end (when not hovering a row)
+    function attachListDropAtEnd(){
+      listEl.addEventListener("dragover", (e)=>{
+        if (!dragId) return;
+        e.preventDefault();
+        const overRow = e.target.closest(".item");
+        if (!overRow){
+          const ph = ensurePlaceholder();
+          if (ph.parentNode !== listEl) listEl.appendChild(ph);
+        }
+      }, { passive:false });
+      listEl.addEventListener("drop", async (e)=>{
+        if (!dragId || !placeholder) return;
+        e.preventDefault();
+        await finalizeDrop();
+      });
+    }
+
+    /* =========================
+       Drag & Drop
+       ========================= */
+    function onDragStartRow(e){
+      const row = e.target.closest(".item");
+      if (!row) return;
+      dragId = row.dataset.id;
+      dropLock = false;
+      row.classList.add("dragging");
+      try { e.dataTransfer.setData("text/plain", dragId); } catch(_) {}
+      try { e.dataTransfer.effectAllowed = "move"; } catch(_){}
+    }
+    function onDragEnd(){
+      dragId = null;
+      const dragging = listEl.querySelector(".item.dragging");
+      if (dragging) dragging.classList.remove("dragging");
+      if (placeholder && placeholder.parentNode) placeholder.parentNode.removeChild(placeholder);
+      placeholder = null;
+      dropLock = false;
+    }
+    function onDragOverRow(e){
+      if (!dragId) return;
+      e.preventDefault();
+      const targetRow = e.currentTarget;
+      if (targetRow.classList.contains("dragging")) return;
+      const rect = targetRow.getBoundingClientRect();
+      const before = e.clientY < rect.top + rect.height/2;
+      const ph = ensurePlaceholder();
+      if (before) targetRow.before(ph); else targetRow.after(ph);
+    }
+    async function onDropRow(e){
+      if (!dragId || !placeholder) return;
+      e.preventDefault();
+      await finalizeDrop();
+    }
+    async function finalizeDrop(){
+      if (dropLock) return;
+      dropLock = true;
+
+      if (!placeholder || !placeholder.parentNode){ dropLock=false; return; }
+
+      // Build DOM order including placeholder; determine target index
+      const domOrder = Array.from(listEl.children).filter(el => el.classList.contains("item") || el === placeholder);
+      let dropPos = domOrder.indexOf(placeholder);
+
+      // Remove dragged id and compute insert position
+      const oldIndex = index.order.indexOf(dragId);
+      const newOrder = index.order.filter(id => id !== dragId);
+
+      // Fix downward move off-by-one: placeholder index counts the dragged row still in DOM
+      if (oldIndex < dropPos) dropPos = Math.max(0, dropPos - 1);
+
+      const insertPos = Math.max(0, Math.min(dropPos, newOrder.length));
+      newOrder.splice(insertPos, 0, dragId);
+
+      index.order = newOrder;
+      await saveIndex();
+
+      // Persist `order` onto each task (optional, for reporting)
+      index.order.forEach((id,i)=>{
+        const t = items.get(id);
+        if (t){ t.order = i; saveTask(t).catch(()=>{}); }
+      });
+
+      render();
+      updateCountHint();
+      onDragEnd();
+      toast("Order updated");
+    }
+
+    /* =========================
+       Modal editor (rich details)
+       ========================= */
+    async function openEditorModal(taskId){
+      try{
+        // Write editor context shared by all agents (ticket-scoped)
+        const ctx = { v:1, ticketId, taskId, when:new Date().toISOString() };
+        await dbSet(keyCtx(), ctx, ticketId);
+        await sleep(60);
+        appInst.modal({ url:"/app/task_editor.html", title:"Edit Task Details" });
+
+        // Small post-open poll to pick up immediate saves before focus returns
+        let polls = 0;
+        const poll = setInterval(async ()=>{
+          polls++;
+          const remoteV = await readVersion();
+          if ((remoteV|0) !== (verLocal|0)){
+            verLocal = remoteV|0;
+            await loadAll(); render(); updateCountHint();
+          }
+          if (polls > 10) clearInterval(poll);
+        }, 600);
+
+      }catch(e){
+        toast("Unable to open editor", false);
+      }
+    }
+
+    /* =========================
+       Boot
+       ========================= */
+    ZOHODESK.extension.onload().then(async (App)=>{
+      appInst = App.instance;
+      try{
+        statusEl.textContent = "Initializing…";
+        ticketId = await awaitTicketId();
+
+        // Init version
+        const remoteV = await readVersion();
+        verLocal = remoteV|0;
+
+        await ensureIndex();
+        await loadAll();
+        render();
+        updateCountHint();
+        statusEl.textContent = "Ready";
+
+        // Add task on Enter, keep focus in the input
+        inputEl.addEventListener("keydown", async (e)=>{
+          if (e.key === "Enter"){
+            const v = inputEl.value.trim();
+            if (!v) return;
+            await createTask(v);
+            render(); updateCountHint();
+            inputEl.value = "";
+            inputEl.focus();
+          }
+        });
+
+        // Reload on ticket navigation
+        appInst.on("ticket_Shift", async ()=>{
+          statusEl.textContent = "Reloading…";
+          try{
+            ticketId = await awaitTicketId();
+            const rv = await readVersion();
+            verLocal = rv|0;
+            await ensureIndex(); await loadAll();
+            render(); updateCountHint();
+            statusEl.textContent = "Ready";
+          }catch(e){
+            statusEl.textContent = "Failed to load tasks";
+          }
+        });
+
+        // Auto refresh while visible (also triggers when returning from modal)
+        document.addEventListener("visibilitychange", ()=>{
+          if (document.visibilityState === "visible") startVersionWatcher();
+          else stopVersionWatcher();
+        });
+        if (document.visibilityState === "visible") startVersionWatcher();
+
+      }catch(e){
+        statusEl.textContent = "Init failed";
+        toast("Task widget failed to initialize", false);
+      }
+    });
+  })();
+  </script>
+</body>
+</html>
